@@ -441,6 +441,8 @@ gh_toc_grab() {
                     link_url = (need_replace == "yes" ? "" : gh_url)
                     # a space breaks the link, see #76
                     gsub(/ /, "%20", link_url)
+                    # Only generated href escapes should be interpreted by echo -e.
+                    if (decode_href == "yes") gsub(/\\/, "&&", text)
                     entry[count] = marker "[" prefix text "](" link_url  modified_href ")"
                     if (count == 1 || level+0 < min_level) min_level = level+0
                     '
@@ -453,6 +455,7 @@ gh_toc_grab() {
     if [ "$(uname -s)" == "OS/390" ]; then
         grepcmd="pcregrep -o"
         echoargs=""
+        decode_href="no"
         # shellcheck disable=SC2016
         awkscript='{
                      level = substr($0, 3, 1)
@@ -464,6 +467,7 @@ gh_toc_grab() {
     else
         grepcmd="grep -Eo"
         echoargs="-e"
+        decode_href="yes"
         # shellcheck disable=SC2016
         awkscript='{
                      level = substr($0, 3, 1)
@@ -498,7 +502,7 @@ gh_toc_grab() {
     # format result line
     #   * $0 - whole string
     #   * last element of each row: "</hN" where N in (1,2,3,...)
-    echo $echoargs "$(awk -v "gh_url=$1" -v "depth=$3" -v "numbered=$4" -v "bullet=$5" -v "need_replace=$6" -v "keep_code=$7" "$awkscript")"
+    echo $echoargs "$(awk -v "gh_url=$1" -v "depth=$3" -v "numbered=$4" -v "bullet=$5" -v "need_replace=$6" -v "keep_code=$7" -v "decode_href=$decode_href" "$awkscript")"
 }
 
         # perl -lpE 's/(\[[^\]]*\]\()(.*?)(\))/my ($pre, $in, $post)=($1, $2, $3) ; $in =~ s{\+}{ }g; $in =~ s{%}{\\x}g; $pre.$in.$post/ems')"

@@ -925,3 +925,37 @@ gh_md_toc_no_stderr() {
     printf '<!--ts-->\n* [The command `foo1`](#the-command-foo1)\n<!--te-->\n\n# The command `foo1`\n' | cmp - "$BATS_TEST_TMPDIR/out.md"
     assert_equal "$(cksum < "$BATS_TEST_TMPDIR/a.md")" "$sum_before"
 }
+
+@test "literal heading backslashes do not split or truncate TOC entries, #203" {
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+cat <<'HTML'
+<h2 class="heading-element">The <code>\n</code> escape</h2><a class="anchor" href="#the-n-escape"><span></span></a>
+<h2 class="heading-element">Use \c to stop</h2><a class="anchor" href="#use-c-to-stop"><span></span></a>
+<h2 class="heading-element">Café</h2><a class="anchor" href="#caf%C3%A9"><span></span></a>
+200
+HTML
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+    input="$BATS_TEST_TMPDIR/input.md"
+    printf '<!--ts-->\n<!--te-->\n' > "$input"
+
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$BATS_TEST_DIRNAME/../gh-md-toc" "$input"
+    assert_success
+    assert_equal "${lines[2]}" '* [The \n escape](#the-n-escape)'
+    assert_equal "${lines[3]}" '* [Use \c to stop](#use-c-to-stop)'
+    assert_equal "${lines[4]}" '* [Café](#café)'
+
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$BATS_TEST_DIRNAME/../gh-md-toc" \
+        --keep-code --insert --no-backup --hide-footer "$input"
+    assert_success
+    assert_equal "$(cat "$input")" "$(cat <<'TOC'
+<!--ts-->
+* [The `\n` escape](#the-n-escape)
+* [Use \c to stop](#use-c-to-stop)
+* [Café](#café)
+<!--te-->
+TOC
+)"
+}
