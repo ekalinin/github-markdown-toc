@@ -483,7 +483,10 @@ gh_toc_grab() {
     #   was: The command <code>foo1</code>
     #        </h1>
     #   became: The command <code>foo1</code></h1>
-    sed -e ':a' -e 'N' -e '$!ba' -e 's/\n<\/h/<\/h/g' |
+    # GitHub can also break immediately after the opening heading tag.
+    sed -e ':a' -e 'N' -e '$!ba' \
+        -e 's/\(<h[1-6][^>]*class="heading-element"[^>]*>\)\n/\1/g' \
+        -e 's/\n<\/h/<\/h/g' |
 
     # Sometimes a line can start with <span>. Fix that.
     sed -e ':a' -e 'N' -e '$!ba' -e 's/\n<span/<span/g' |
