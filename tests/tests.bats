@@ -959,3 +959,32 @@ STUB
 TOC
 )"
 }
+
+@test "TOC keeps heading text on OS/390, #204" {
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+printf 'OS/390\n'
+STUB
+    cat > "$BATS_TEST_TMPDIR/bin/pcregrep" <<'STUB'
+#!/usr/bin/env bash
+# The heading pattern is also a valid ERE; Linux CI need not install pcregrep.
+exec grep -E "$@"
+STUB
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+cat <<'HTML'
+<div class="markdown-heading"><h1 class="heading-element">Title</h1><a id="user-content-title" class="anchor" href="#title"><span></span></a></div>
+<div class="markdown-heading"><h2 class="heading-element">Run <code>build</code> <em>now</em></h2><a id="user-content-run-build-now" class="anchor" href="#run-build-now"><span></span></a></div>
+200
+HTML
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/"*
+    local input="$BATS_TEST_TMPDIR/input.md"
+    printf '# Title\n\n## Run \x60build\x60 *now*\n' > "$input"
+
+    run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" "$BATS_TEST_DIRNAME/../gh-md-toc" --keep-code "$input"
+    assert_success
+    assert_equal "${lines[2]}" "* [Title](#title)"
+    assert_equal "${lines[3]}" '   * [Run `build` now](#run-build-now)'
+}

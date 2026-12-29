@@ -456,27 +456,20 @@ gh_toc_grab() {
         grepcmd="pcregrep -o"
         echoargs=""
         decode_href="no"
-        # shellcheck disable=SC2016
-        awkscript='{
-                     level = substr($0, 3, 1)
-                     text = substr($0, match($0, /<\/span><\/a>[^<]*<\/h/)+11, RLENGTH-14)
-                     anchor = substr($0, match($0, '$href_regex'), RLENGTH)
-                     href = substr(anchor, match(anchor, /href="[^"]+"/)+6, RLENGTH-7)
-                     '"$common_awk_script"'
-                }'"$common_awk_end"
     else
         grepcmd="grep -Eo"
         echoargs="-e"
         decode_href="yes"
-        # shellcheck disable=SC2016
-        awkscript='{
-                     level = substr($0, 3, 1)
-                     text = substr($0, match($0, /">.*<\/h/)+2, RLENGTH-5)
-                     anchor = substr($0, match($0, '$href_regex'), RLENGTH)
-                     href = substr(anchor, match(anchor, /href="[^"]+"/)+6, RLENGTH-7)
-                     '"$common_awk_script"'
-                }'"$common_awk_end"
     fi
+
+    # shellcheck disable=SC2016
+    awkscript='{
+                 level = substr($0, 3, 1)
+                 text = substr($0, match($0, /">.*<\/h/)+2, RLENGTH-5)
+                 anchor = substr($0, match($0, '$href_regex'), RLENGTH)
+                 href = substr(anchor, match(anchor, /href="[^"]+"/)+6, RLENGTH-7)
+                 '"$common_awk_script"'
+            }'"$common_awk_end"
 
     # if closed <h[1-6]> is on the new line, then move it on the prev line
     # for example:
