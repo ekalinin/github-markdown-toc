@@ -183,6 +183,57 @@ gh_toc_mktemp() {
     echo "$gh_tmp_md"
 }
 
+# Emit complete marker pairs as start line, end line, and marker line ending.
+# Standalone markers in a backtick or tilde fence are literal examples.
+gh_toc_marker_pairs() {
+    awk '
+        {
+            if (match($0, /^ ? ? ?(```+|~~~+)/)) {
+                marks = substr($0, 1, RLENGTH)
+                rest = substr($0, RLENGTH + 1)
+                sub(/^ +/, "", marks)
+                kind = substr(marks, 1, 1)
+                if (fence_length > 0) {
+                    if (kind == fence_kind && length(marks) >= fence_length && rest ~ /^[[:space:]]*$/)
+                        fence_length = 0
+                    next
+                }
+                if (kind == "~" || index(rest, "`") == 0) {
+                    fence_kind = kind
+                    fence_length = length(marks)
+                    next
+                }
+            }
+            if (fence_length > 0)
+                next
+            if ($0 ~ /^<!--ts-->[[:space:]]*$/) {
+                start = NR
+                ending = ($0 ~ /\r$/) ? "crlf" : "lf"
+            }
+            if (start > 0 && $0 ~ /^<!--te-->[[:space:]]*$/) {
+                print start, NR, ending
+                start = 0
+            }
+        }
+    ' "$1"
+}
+
+# Use the original line numbers for both reading the replacement TOC and
+# deleting the old entries, so unrelated lines are never changed.
+gh_toc_replace_markers() {
+    local gh_src=$1 toc_path=$2 marker_pairs=$3
+    shift 3
+    local -a sed_args=("$@")
+    local start end
+    while read -r start end _; do
+        sed_args+=(-e "${start}r ${toc_path}")
+        if [ "$((start + 1))" -lt "$end" ]; then
+            sed_args+=(-e "$((start + 1)),$((end - 1))d")
+        fi
+    done <<< "$marker_pairs"
+    sed "${sed_args[@]}" "$gh_src"
+}
+
 #
 # TOC generator
 #
@@ -208,7 +259,7 @@ gh_toc(){
 
     # skip a local file without the markers before the API request, see #110
     if [ "$skip_no_markers" = "yes" ] && [ "$(gh_is_url "$gh_src")" != "yes" ] && [ -f "$gh_src" ]; then
-        if ! grep -Eq '^<!--ts-->[[:space:]]*$' "$gh_src" || ! grep -Eq '^<!--te-->[[:space:]]*$' "$gh_src"; then
+        if [ -z "$(gh_toc_marker_pairs "$gh_src")" ]; then
             echo "$gh_src: Warning: no <!--ts--> or <!--te--> in the file, skipped" >&2
             return
         fi
@@ -246,14 +297,14 @@ gh_toc(){
         toc=$(echo "$rawhtml" | gh_toc_grab "$gh_src_copy" "$indent" "$depth" "$numbered" "$bullet" "$need_replace" "$keep_code")
         echo "$toc"
         if [ "$need_replace" = "yes" ]; then
-            if grep -Eq '^<!--ts-->[[:space:]]*$' "$gh_src" && grep -Eq '^<!--te-->[[:space:]]*$' "$gh_src"; then
+            local marker_pairs
+            marker_pairs=$(gh_toc_marker_pairs "$gh_src")
+            if [ -n "$marker_pairs" ]; then
                 echo "Found markers"
             else
                 echo "You don't have <!--ts--> or <!--te--> in your file...exiting"
                 exit 1
             fi
-            local ts="<\!--ts-->"
-            local te="<\!--te-->"
             local dt
             dt=$(date +'%F_%H%M%S')
             local ext=".orig.${dt}"
@@ -261,25 +312,17 @@ gh_toc(){
             local toc_createdby="<!-- Created by https://github.com/ekalinin/github-markdown-toc -->"
             local toc_footer
             toc_footer="<!-- Added by: $(whoami), at: $(date) -->"
-            # http://fahdshariff.blogspot.ru/2012/12/sed-mutli-line-replacement-between-two.html
-            # clear old TOC
-            sed -i"${ext}" "/${ts}/,/${te}/{//!d;}" "$gh_src"
             # create toc file
             echo "${toc}" > "${toc_path}"
             if [ "${no_footer}" != "yes" ]; then
                 echo -e "\n${toc_createdby}\n${toc_footer}\n" >> "$toc_path"
             fi
             # keep CRLF line endings of the file, see #119
-            if grep -Eq '^<!--ts-->[[:space:]]*'$'\r''$' "$gh_src"; then
+            if [[ "$marker_pairs" == *" crlf"* ]]; then
                 awk '{print $0 "\r"}' "${toc_path}" > "${toc_path}.crlf" && mv "${toc_path}.crlf" "${toc_path}"
             fi
 
-            # insert toc file
-            if ! sed --version > /dev/null 2>&1; then
-                sed -i "" "/${ts}/r ${toc_path}" "$gh_src"
-            else
-                sed -i "/${ts}/r ${toc_path}" "$gh_src"
-            fi
+            gh_toc_replace_markers "$gh_src" "$toc_path" "$marker_pairs" -i"${ext}" || exit 1
             echo
             if [ "${no_backup}" = "yes" ]; then
                 rm "$toc_path" "$gh_src$ext"
@@ -322,7 +365,9 @@ gh_toc_stdout(){
         gh_src=$gh_tmp_stdin
     fi
 
-    if ! grep -Eq '^<!--ts-->[[:space:]]*$' "$gh_src" || ! grep -Eq '^<!--te-->[[:space:]]*$' "$gh_src"; then
+    local marker_pairs
+    marker_pairs=$(gh_toc_marker_pairs "$gh_src")
+    if [ -z "$marker_pairs" ]; then
         echo "You don't have <!--ts--> or <!--te--> in your file...exiting" >&2
         exit 1
     fi
@@ -333,9 +378,7 @@ gh_toc_stdout(){
     local toc
     toc=$(echo "$rawhtml" | gh_toc_grab "" "$indent" "$depth" "$numbered" "$bullet" "" "$keep_code")
 
-    # the same TOC block and sed expressions as --insert, without -i
-    local ts="<\!--ts-->"
-    local te="<\!--te-->"
+    # Use the same TOC block as --insert, without editing the file.
     local toc_createdby="<!-- Created by https://github.com/ekalinin/github-markdown-toc -->"
     local toc_footer
     toc_footer="<!-- Added by: $(whoami), at: $(date) -->"
@@ -345,10 +388,10 @@ gh_toc_stdout(){
         echo -e "\n${toc_createdby}\n${toc_footer}\n" >> "$gh_tmp_toc"
     fi
     # keep CRLF line endings of the file, see #119
-    if grep -Eq '^<!--ts-->[[:space:]]*'$'\r''$' "$gh_src"; then
+    if [[ "$marker_pairs" == *" crlf"* ]]; then
         awk '{print $0 "\r"}' "${gh_tmp_toc}" > "${gh_tmp_toc}.crlf" && mv "${gh_tmp_toc}.crlf" "${gh_tmp_toc}"
     fi
-    sed "/${ts}/,/${te}/{//!d;}" "$gh_src" | sed "/${ts}/r ${gh_tmp_toc}"
+    gh_toc_replace_markers "$gh_src" "$gh_tmp_toc" "$marker_pairs"
 }
 
 #
