@@ -269,15 +269,36 @@ test_help() {
     }
 }
 
+@test "No temporary file left after rendering markdown from stdin, #179" {
+    mkdir "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/tmp dir"
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+while [ "$1" != "--data-binary" ] && [ "$#" -gt 0 ]; do shift; done
+cat "${2#@}" > "$BATS_TEST_TMPDIR/sent.md"
+printf '%s\n' '<h1 class="heading-element">A</h1><a class="anchor" href="#a"><span></span></a>' '<p>Text</p>' 200
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+    printf '# A\n\n    # indented code\n-n\nText' > "$BATS_TEST_TMPDIR/input.md"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" TMPDIR="$BATS_TEST_TMPDIR/tmp dir" run_to_files - < "$BATS_TEST_TMPDIR/input.md"
+
+    assert_success
+    cmp "$BATS_TEST_TMPDIR/input.md" "$BATS_TEST_TMPDIR/sent.md"
+    printf '* [A](#a)\n' | cmp - "$BATS_TEST_TMPDIR/out.md"
+    [ ! -s "$BATS_TEST_TMPDIR/err.txt" ]
+    assert_equal "$(ls -A "$BATS_TEST_TMPDIR/tmp dir")" ""
+}
+
 @test "Error for markdown from stdin without network access" {
+    mkdir "$BATS_TEST_TMPDIR/tmp"
     printf '# A\n' | {
         # route curl through a closed port to simulate a network failure
-        HTTPS_PROXY=http://127.0.0.1:9 run $BATS_TEST_DIRNAME/../gh-md-toc -
-        assert_fail
+        TMPDIR="$BATS_TEST_TMPDIR/tmp" HTTPS_PROXY=http://127.0.0.1:9 run $BATS_TEST_DIRNAME/../gh-md-toc -
+        assert_equal "$status" 1
 
         assert_equal "${lines[0]}"   "Parsing local markdown file requires access to github API"
         assert_equal "${lines[1]}"   "Please make sure curl is installed and check your network connectivity"
     }
+    assert_equal "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ""
 }
 
 @test "TOC for local file mentioning API error messages" {

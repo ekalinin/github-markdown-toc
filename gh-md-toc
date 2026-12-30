@@ -627,11 +627,12 @@ gh_toc_app() {
     fi
 
     if [ "$1" = "-" ]; then
-        local gh_tmp_md
-        gh_tmp_md=$(gh_toc_mktemp)
-        cat > "$gh_tmp_md"
+        # Keep the path available to the EXIT trap after gh_toc_app returns.
+        gh_tmp_stdin=$(gh_toc_mktemp)
+        trap 'rm -f -- "$gh_tmp_stdin"' EXIT
+        cat > "$gh_tmp_stdin"
         local rawhtml
-        rawhtml=$(gh_toc_md2html "$gh_tmp_md")
+        rawhtml=$(gh_toc_md2html "$gh_tmp_stdin")
         gh_toc_check_api_error "$rawhtml"
         echo "$rawhtml" | gh_toc_grab "" "$indent" "$depth" "$numbered" "$bullet" "" "$keep_code"
         return
